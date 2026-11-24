@@ -1,0 +1,47 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-H: AML never maps usable RAM in a confidential guest (defence in depth for the SEV-SNP platform-table check).
+
+Under CC_ATTR_GUEST_MEM_ENCRYPT, acpi_ex_system_memory_space_handler() refuses
+(AE_AML_ILLEGAL_ADDRESS, one log line) an AML SystemMemory access whose range intersects E820
+usable RAM (E820_TYPE_RAM) before mapping it; ACPI, NVS and reserved ranges -- where the firmware
+places the tables and the loader's buffers -- stay accessible. AML-only: the OSL's map helpers,
+which serve other users, are unchanged. x86-only (the e820 table), so the includes and the check
+sit under CONFIG_X86 in this shared ACPICA file.
+
+--- a/drivers/acpi/acpica/exregion.c
++++ b/drivers/acpi/acpica/exregion.c
+@@ -10,6 +10,10 @@
+ #include <acpi/acpi.h>
+ #include "accommon.h"
+ #include "acinterp.h"
++#ifdef CONFIG_X86
++#include <linux/cc_platform.h>
++#include <asm/e820/api.h>
++#endif
+ 
+ #define _COMPONENT          ACPI_EXECUTER
+ ACPI_MODULE_NAME("exregion")
+@@ -140,6 +144,23 @@ acpi_ex_system_memory_space_handler(u32 function,
+ 		if (map_length > ACPI_DEFAULT_PAGE_SIZE)
+ 			map_length = ACPI_DEFAULT_PAGE_SIZE;
+ 
++#ifdef CONFIG_X86
++		/*
++		 * K-H: in a confidential guest AML never maps usable RAM; the
++		 * firmware places the tables and the loader's buffers in ACPI, NVS
++		 * or reserved ranges, which stay accessible.
++		 */
++		if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT) &&
++		    e820__mapped_any(address, (u64)address + map_length,
++				     E820_TYPE_RAM)) {
++			ACPI_ERROR((AE_INFO,
++				    "Refusing AML SystemMemory access to RAM at 0x%8.8X%8.8X",
++				    ACPI_FORMAT_UINT64(address)));
++			ACPI_FREE(mm);
++			return_ACPI_STATUS(AE_AML_ILLEGAL_ADDRESS);
++		}
++#endif
++
+ 		/* Create a new mapping starting at the address given */
+ 
+ 		logical_addr_ptr = acpi_os_map_memory(address, map_length);

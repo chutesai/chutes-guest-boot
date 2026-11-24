@@ -1,0 +1,117 @@
+# The kernel build image of the GPU (HWE) line (linux-hwe-7.0 7.0.0-28.28~24.04.1): the
+# container_image of guest-tools/build-inputs/kernel-hwe-7.0.0-28.28.json, run by digest with
+# --pull=never --network=none (guest-tools/kernel/build-reproducible.py).
+#
+# `make toolchain` (scripts/build-toolchain-image.sh) builds it reproducibly from the build
+# arguments in Dockerfile.kernel-hwe-7.0.0-28.args and checks its manifest digest against the lock.
+# Every package comes from the snapshot archive at this line's snapshot (20260723T000000Z): the
+# named tools at the exact versions the build arguments give (none has a default), the rest of their
+# closure as the snapshot has it. The install layer drops the files that record the install time
+# (apt and dpkg logs, the ldconfig auxiliary cache). The base image is a build argument too:
+# BASE_IMAGE is required and refused unless it is ubuntu:24.04@sha256:<64 hex>.
+#
+# The compilers reproduce the toolchain records of the official config (config-7.0.0-28-generic;
+# the lock's tool_versions holds the exact values): gcc 13.3.0 through the driver
+# x86_64-linux-gnu-gcc-13, binutils 2.42, dwarves 1.25 (pahole), rustc 1.91.1 (rustc-1.91 with
+# rust-1.91-src), and bindgen 0.65.1 (bindgen-0.65); Ubuntu's HWE tree names gcc-13, rustc-1.91 and
+# bindgen-0.65 (debian.hwe-7.0/rules.d/hooks.mk). kbuild's host tools use the default names
+# (HOSTCC = gcc, HOSTRUSTC = rustc), so gcc and rustc are links in /usr/local/bin, first on PATH,
+# to gcc-13 and rustc-1.91 (checked below). noble's default rustc and gcc are installed too
+# (bindgen-0.65 depends on rustc >= 1.72, whose package depends on gcc); the links shadow them.
+#
+# The other packages: libssl-dev (libcrypto for certs/extract-cert); zstd, xz-utils, bzip2, lz4 and
+# lzop (the decompressors scripts/extract-vmlinux tries; gzip is in the base); dpkg-dev (unpacks the
+# source package); python3 (the recipe's in-container checks); libdw-dev for CONFIG_GENDWARFKSYMS
+# (dwarf.h); gawk for CONFIG_BUILTIN_MODULE_RANGES. There is no openssl command: noble's OpenSSL 3.0
+# has no ML-DSA, and the official HWE config leaves CONFIG_OPENSSL_SUPPORTS_ML_DSA unset.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG BASE_IMAGE
+ARG SNAPSHOT=20260723T000000Z
+ARG GCC_13_VERSION
+ARG BINUTILS_VERSION
+ARG DWARVES_VERSION
+ARG RUSTC_1_91_VERSION
+ARG RUST_1_91_SRC_VERSION
+ARG BINDGEN_0_65_VERSION
+ARG LIBSSL_DEV_VERSION
+ARG ZSTD_VERSION
+ARG XZ_UTILS_VERSION
+ARG BZIP2_VERSION
+ARG LZ4_VERSION
+ARG LZOP_VERSION
+ARG MAKE_VERSION
+ARG BC_VERSION
+ARG BISON_VERSION
+ARG FLEX_VERSION
+ARG LIBELF_DEV_VERSION
+ARG DPKG_DEV_VERSION
+ARG PYTHON3_VERSION
+ARG CPIO_VERSION
+ARG LIBDW_DEV_VERSION
+ARG GAWK_VERSION
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# snapshot.ubuntu.com redirects every http request to https, and the base has no CA bundle, so apt
+# runs with TLS peer verification off for that host only (a snippet written before the index update
+# and removed with the package lists). Integrity does not rest on TLS: the Signed-By keyring
+# authenticates InRelease, whose hashes chain to every index and package at the pinned snapshot;
+# the named tools are installed at exact versions; the rest of the closure is fixed by the snapshot.
+RUN set -eu; \
+    case "${BASE_IMAGE:-}" in \
+        ubuntu:24.04@sha256:????????????????????????????????????????????????????????????????) ;; \
+        *) echo "build argument BASE_IMAGE must be ubuntu:24.04@sha256:<64 hex>" >&2; exit 1;; \
+    esac; \
+    for required in GCC_13_VERSION BINUTILS_VERSION DWARVES_VERSION RUSTC_1_91_VERSION \
+                    RUST_1_91_SRC_VERSION BINDGEN_0_65_VERSION LIBSSL_DEV_VERSION ZSTD_VERSION \
+                    XZ_UTILS_VERSION BZIP2_VERSION LZ4_VERSION LZOP_VERSION MAKE_VERSION BC_VERSION \
+                    BISON_VERSION FLEX_VERSION LIBELF_DEV_VERSION DPKG_DEV_VERSION PYTHON3_VERSION \
+                    CPIO_VERSION LIBDW_DEV_VERSION GAWK_VERSION; do \
+        eval "value=\${${required}:-}"; \
+        if [ -z "$value" ]; then echo "build argument ${required} is required" >&2; exit 1; fi; \
+    done; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
+    printf 'Types: deb\nURIs: http://snapshot.ubuntu.com/ubuntu/%s\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+        "${SNAPSHOT}" > /etc/apt/sources.list.d/ubuntu-snapshot.sources; \
+    printf 'Acquire::https::snapshot.ubuntu.com::Verify-Peer "false";\nAcquire::https::snapshot.ubuntu.com::Verify-Host "false";\n' \
+        > /etc/apt/apt.conf.d/99chutes-snapshot-signed-only; \
+    apt-get update; \
+    apt-get install --no-install-recommends --yes \
+        "gcc-13=${GCC_13_VERSION}" \
+        "binutils=${BINUTILS_VERSION}" \
+        "dwarves=${DWARVES_VERSION}" \
+        "rustc-1.91=${RUSTC_1_91_VERSION}" \
+        "rust-1.91-src=${RUST_1_91_SRC_VERSION}" \
+        "bindgen-0.65=${BINDGEN_0_65_VERSION}" \
+        "libssl-dev=${LIBSSL_DEV_VERSION}" \
+        "zstd=${ZSTD_VERSION}" \
+        "xz-utils=${XZ_UTILS_VERSION}" \
+        "bzip2=${BZIP2_VERSION}" \
+        "lz4=${LZ4_VERSION}" \
+        "lzop=${LZOP_VERSION}" \
+        "make=${MAKE_VERSION}" \
+        "bc=${BC_VERSION}" \
+        "bison=${BISON_VERSION}" \
+        "flex=${FLEX_VERSION}" \
+        "libelf-dev=${LIBELF_DEV_VERSION}" \
+        "dpkg-dev=${DPKG_DEV_VERSION}" \
+        "python3=${PYTHON3_VERSION}" \
+        "cpio=${CPIO_VERSION}" \
+        "libdw-dev=${LIBDW_DEV_VERSION}" \
+        "gawk=${GAWK_VERSION}"; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99chutes-snapshot-signed-only; \
+    rm -f /var/log/dpkg.log /var/log/alternatives.log /var/log/apt/history.log \
+          /var/log/apt/term.log /var/log/apt/eipp.log.xz /var/cache/ldconfig/aux-cache; \
+    ln -s /usr/bin/gcc-13 /usr/local/bin/gcc; \
+    ln -s /usr/bin/rustc-1.91 /usr/local/bin/rustc; \
+    test "$(command -v gcc)" = /usr/local/bin/gcc; \
+    test "$(readlink -f "$(command -v gcc)")" = "$(readlink -f "$(command -v x86_64-linux-gnu-gcc-13)")"; \
+    test "$(command -v rustc)" = /usr/local/bin/rustc; \
+    test "$(readlink -f "$(command -v rustc)")" = "$(readlink -f /usr/bin/rustc-1.91)"; \
+    installed=$(dpkg-query -W -f '${Package}\n' | grep -E '^(gcc(-[0-9]+)?|rustc(-[0-9.]+)?)$' | sort | tr '\n' ' '); \
+    if [ "$installed" != "gcc gcc-13 rustc rustc-1.91 " ]; then \
+        echo "another gcc or rustc package is installed: $installed" >&2; exit 1; \
+    fi

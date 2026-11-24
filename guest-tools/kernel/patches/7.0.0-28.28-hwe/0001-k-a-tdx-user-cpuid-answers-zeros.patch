@@ -1,0 +1,28 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-A: TDX, a user-mode CPUID never reaches the host.
+
+virt_exception_user() answers EXIT_REASON_CPUID from user mode with RAX = RBX = RCX = RDX = 0
+and the instruction length, without __tdx_hypercall. Leaves outside the hypervisor range already
+answer zeros (handle_cpuid), so only the hypervisor range changes for user mode; kernel-mode
+CPUID keeps handle_cpuid (KVM's paravirtual detection needs it, and K-I pins it to KVM).
+
+--- a/arch/x86/coco/tdx/tdx.c
++++ b/arch/x86/coco/tdx/tdx.c
+@@ -818,7 +818,16 @@ static int virt_exception_user(struct pt_regs *regs, struct ve_info *ve)
+ {
+ 	switch (ve->exit_reason) {
+ 	case EXIT_REASON_CPUID:
+-		return handle_cpuid(regs, ve);
++		/*
++		 * K-A: a user-mode CPUID never reaches the host. Leaves outside
++		 * the hypervisor range already answer zeros (handle_cpuid()); the
++		 * hypervisor range answers zeros too, without __tdx_hypercall().
++		 */
++		regs->ax = 0;
++		regs->bx = 0;
++		regs->cx = 0;
++		regs->dx = 0;
++		return ve_instr_len(ve);
+ 	default:
+ 		pr_warn("Unexpected #VE: %lld\n", ve->exit_reason);
+ 		return -EIO;

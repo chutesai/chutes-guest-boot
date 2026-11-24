@@ -1,0 +1,59 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Subject: [PATCH 3/4] OvmfPkg: no option ROM in a confidential guest (FW-3)
+
+The checking AmdSev firmware of Chutes: IncompatiblePciDeviceSupportDxe
+installs its protocol for every confidential guest, also when the host sets
+a zero 64-bit PCI aperture
+(opt/ovmf/X-PciMmio64Mb=0); CheckDevice () then always emits the option-ROM
+skip descriptor in a confidential guest and the MMIO64 descriptor only when an
+aperture exists. Option ROMs are processed when the root bridges connect,
+before the ACPI check, so this cannot be left to FW-4.
+
+--- a/OvmfPkg/IncompatiblePciDeviceSupportDxe/IncompatiblePciDeviceSupport.c
++++ b/OvmfPkg/IncompatiblePciDeviceSupportDxe/IncompatiblePciDeviceSupport.c
+@@ -200,7 +200,15 @@ CheckDevice (
+   // the edk2 PCI Bus UEFI_DRIVER actually handles error codes; see the
+   // UpdatePciInfo() function.
+   //
+-  Length = sizeof mMmio64Configuration + sizeof mEndDesc;
++  //
++  // Chutes FW-3: the MMIO64 hint only when a 64-bit aperture exists; in a
++  // confidential guest the option-ROM skip always, also when the host sets a
++  // zero aperture (opt/ovmf/X-PciMmio64Mb=0).
++  //
++  Length = sizeof mEndDesc;
++  if (PcdGet64 (PcdPciMmio64Size) != 0) {
++    Length += sizeof mMmio64Configuration;
++  }
+ 
+   //
+   // In Td guest OptionRom is not allowed.
+@@ -223,9 +231,12 @@ CheckDevice (
+     return EFI_OUT_OF_RESOURCES;
+   }
+ 
+-  Ptr = (UINT8 *)(UINTN)*Configuration;
+-  CopyMem (Ptr, &mMmio64Configuration, sizeof mMmio64Configuration);
+-  Length = sizeof mMmio64Configuration;
++  Ptr    = (UINT8 *)(UINTN)*Configuration;
++  Length = 0;
++  if (PcdGet64 (PcdPciMmio64Size) != 0) {
++    CopyMem (Ptr, &mMmio64Configuration, sizeof mMmio64Configuration);
++    Length = sizeof mMmio64Configuration;
++  }
+ 
+   if (CcProbe ()) {
+     CopyMem (Ptr + Length, &mOptionRomConfiguration, sizeof mOptionRomConfiguration);
+@@ -260,9 +271,10 @@ DriverInitialize (
+ 
+   //
+   // If there is no 64-bit PCI MMIO aperture, then 64-bit MMIO BARs have to be
+-  // allocated under 4 GB unconditionally.
++  // allocated under 4 GB unconditionally. Chutes FW-3: a confidential guest
++  // installs the protocol regardless, so every device's option ROM is skipped.
+   //
+-  if (PcdGet64 (PcdPciMmio64Size) == 0) {
++  if ((PcdGet64 (PcdPciMmio64Size) == 0) && !CcProbe ()) {
+     return EFI_UNSUPPORTED;
+   }
+ 

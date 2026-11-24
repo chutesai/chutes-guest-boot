@@ -1,0 +1,237 @@
+{
+ "dsc": "OvmfPkg/AmdSev/AmdSevX64.dsc",
+ "edk2_commit": "b03a21a63e3bd001f52c527e5a57feddb53a690b",
+ "names": [
+  {
+   "group": "bootorder, BootMenu, etc/boot-menu-wait, opt/org.tianocore/EFIShellSupport, opt/org.tianocore/FirmwareSetupSupport",
+   "handling": "harmless: a measured direct boot that returns is fatal (FW-2); no shell is built; hotkeys are not registered under PcdBootRestrictToFirmware",
+   "name": "BootMenu"
+  },
+  {
+   "group": "bootorder, BootMenu, etc/boot-menu-wait, opt/org.tianocore/EFIShellSupport, opt/org.tianocore/FirmwareSetupSupport",
+   "handling": "harmless: a measured direct boot that returns is fatal (FW-2); no shell is built; hotkeys are not registered under PcdBootRestrictToFirmware",
+   "name": "bootorder"
+  },
+  {
+   "group": "etc/table-loader, etc/acpi/rsdp, etc/acpi/tables, any other ALLOCATE blob",
+   "handling": "in the platform-table transcript, checked before any table is installed (FW-4)",
+   "name": "etc/acpi/rsdp"
+  },
+  {
+   "group": "etc/table-loader, etc/acpi/rsdp, etc/acpi/tables, any other ALLOCATE blob",
+   "handling": "in the platform-table transcript, checked before any table is installed (FW-4)",
+   "name": "etc/acpi/tables"
+  },
+  {
+   "group": "bootorder, BootMenu, etc/boot-menu-wait, opt/org.tianocore/EFIShellSupport, opt/org.tianocore/FirmwareSetupSupport",
+   "handling": "harmless: a measured direct boot that returns is fatal (FW-2); no shell is built; hotkeys are not registered under PcdBootRestrictToFirmware",
+   "name": "etc/boot-menu-wait"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "etc/boot/"
+  },
+  {
+   "group": "etc/e820",
+   "handling": "host-supplied data, not checked",
+   "name": "etc/e820"
+  },
+  {
+   "group": "etc/extra-pci-roots",
+   "handling": "harmless: the buses appear in the DSDT (in the platform-table transcript); their devices' ROMs are skipped (FW-3)",
+   "name": "etc/extra-pci-roots"
+  },
+  {
+   "group": "etc/fdt",
+   "handling": "harmless before the check: read only when the host-emulated host-bridge id is the microvm one (0xffff), never on the q35 machine the guests launch with; every table the guest installs still passes FW-4",
+   "name": "etc/fdt"
+  },
+  {
+   "group": "opt/ovmf/X-PciMmio64Mb, etc/hardware-info, etc/reserved-memory-end",
+   "handling": "harmless before the check: the aperture lands in PCI0._CRS (in the platform-table transcript); FW-3 removes the option-ROM effect of a zero aperture",
+   "name": "etc/hardware-info"
+  },
+  {
+   "group": "etc/msr_feature_control",
+   "handling": "harmless before the check: the value lands in an emulated MSR the host controls anyway and reaches nothing the transcript covers; an honest QEMU publishes it only for a CPU model with VMX, LMCE or SGX bits, never for the EPYC-v4 CPU model SEV-SNP guests launch with",
+   "name": "etc/msr_feature_control"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "handling": "absent: every guest launches with -vga none",
+   "name": "etc/ramfb"
+  },
+  {
+   "group": "opt/ovmf/X-PciMmio64Mb, etc/hardware-info, etc/reserved-memory-end",
+   "handling": "harmless before the check: the aperture lands in PCI0._CRS (in the platform-table transcript); FW-3 removes the option-ROM effect of a zero aperture",
+   "name": "etc/reserved-memory-end"
+  },
+  {
+   "group": "etc/smbios/smbios-tables, etc/smbios/smbios-anchor",
+   "handling": "host-supplied data, not checked",
+   "name": "etc/smbios/smbios-anchor"
+  },
+  {
+   "group": "etc/smbios/smbios-tables, etc/smbios/smbios-anchor",
+   "handling": "host-supplied data, not checked",
+   "name": "etc/smbios/smbios-tables"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "handling": "present (the ICH9 LPC's default x-smi-* features) but read by no AmdSev driver (SmmControl2Dxe is not built): harmless",
+   "name": "etc/smi/features-ok"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "handling": "present (the ICH9 LPC's default x-smi-* features) but read by no AmdSev driver (SmmControl2Dxe is not built): harmless",
+   "name": "etc/smi/requested-features"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "handling": "present (the ICH9 LPC's default x-smi-* features) but read by no AmdSev driver (SmmControl2Dxe is not built): harmless",
+   "name": "etc/smi/supported-features"
+  },
+  {
+   "group": "etc/system-states",
+   "handling": "harmless: the _S3/_S4 objects are DSDT content (in the platform-table transcript); S3 resume is no confidential-guest path",
+   "name": "etc/system-states"
+  },
+  {
+   "group": "etc/table-loader, etc/acpi/rsdp, etc/acpi/tables, any other ALLOCATE blob",
+   "handling": "in the platform-table transcript, checked before any table is installed (FW-4)",
+   "name": "etc/table-loader"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "name": "etc/tpm/config",
+   "not_linked": "Tcg2PhysicalPresenceLibQemu, its only reader, is mapped only under TPM2_ENABLE, FALSE in the AmdSev build (OvmfPkg/Include/Dsc/OvmfTpmLibs.dsc.inc); listed by the DSC mode's over-approximation"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "handling": "present when QEMU is built with TPM support but read by no AmdSev driver (no TPM stack): harmless",
+   "name": "etc/tpm/log"
+  },
+  {
+   "group": "opt/org.tianocode/sp800155evt/<n> (added with the locked build flags)",
+   "handling": "harmless in the AmdSev build: PlatformPei parses it on every q35 boot (OvmfPkg/PlatformPei/PlatformId.c:119, called from Platform.c:375-379) into gTcg800155PlatformIdEventHobGuid HOBs whose only consumers, SecurityPkg/Tcg/Tcg2Dxe and OvmfPkg/Tcg/TdTcg2Dxe, are not built (AmdSev builds Tcg2Dxe only under TPM2_ENABLE, OvmfTpmComponentsDxe.dsc.inc:5-6, whose default is FALSE, OvmfTpmDefines.dsc.inc:5, and the amd-sev-checked recipe never sets it); its PEI parser reads host input before the check, as the other PEI items do",
+   "limit": "harmless only while TPM2_ENABLE is FALSE: with a vTPM (TPM2_ENABLE) its HOB reaches Tcg2Dxe, and this item must then be checked before use",
+   "name": "opt/org.tianocode/sp800155evt/%d"
+  },
+  {
+   "group": "bootorder, BootMenu, etc/boot-menu-wait, opt/org.tianocore/EFIShellSupport, opt/org.tianocore/FirmwareSetupSupport",
+   "handling": "harmless: a measured direct boot that returns is fatal (FW-2); no shell is built; hotkeys are not registered under PcdBootRestrictToFirmware",
+   "name": "opt/org.tianocore/EFIShellSupport"
+  },
+  {
+   "group": "etc/ramfb, etc/tpm/*, etc/smi/*, opt/org.tianocore/EnableLegacyLoader",
+   "handling": "read only by X86QemuLoadImageLib, which AmdSev does not link (it links GenericQemuLoadImageLib)",
+   "name": "opt/org.tianocore/EnableLegacyLoader"
+  },
+  {
+   "group": "bootorder, BootMenu, etc/boot-menu-wait, opt/org.tianocore/EFIShellSupport, opt/org.tianocore/FirmwareSetupSupport",
+   "handling": "harmless: a measured direct boot that returns is fatal (FW-2); no shell is built; hotkeys are not registered under PcdBootRestrictToFirmware",
+   "name": "opt/org.tianocore/FirmwareSetupSupport"
+  },
+  {
+   "group": "opt/org.tianocore/PagingLevel",
+   "handling": "harmless: firmware page tables only (worst case a failed boot)",
+   "name": "opt/org.tianocore/PagingLevel"
+  },
+  {
+   "group": "opt/org.tianocore/SDCardSupport (added with the locked build flags)",
+   "name": "opt/org.tianocore/SDCardSupport",
+   "removed_at_build": "both amd-sev-checked variants build with -D SDCARD_ENABLE=FALSE (the recipe's locked build flags), so SdMmcPciHcDxe with this fw_cfg entry-point override, SdDxe and EmmcDxe are absent from the firmware volume (OvmfPkg/Include/Dsc/OvmfOptHwComponents.dsc.inc:16-24; default TRUE, OvmfOptHwDefines.dsc.inc:10) and the name has no consumer: a host-switchable DXE driver and its parsers of host-presented SD media leave the phase before FW-4's check; the guest machine has no SD controller; the DSC-mode scan under the recipe's flags reports it unconsumed, and the firmware build checks that no SdMmcPciHcDxe is in the firmware volume"
+  },
+  {
+   "group": "opt/org.tianocore/X-Cpuhp-Bugcheck-Override",
+   "handling": "harmless: the same counts as the QemuFwCfgItemSmpCpuCount group",
+   "name": "opt/org.tianocore/X-Cpuhp-Bugcheck-Override"
+  },
+  {
+   "group": "the memory debug log",
+   "name": "opt/ovmf/MemDebugLogPages",
+   "not_linked": "MemDebugLogPeiLib, its only reader, is mapped only under DEBUG_TO_MEM, FALSE in the AmdSev build; listed by the DSC mode's over-approximation"
+  },
+  {
+   "group": "opt/ovmf/PcdSetNxForStack",
+   "handling": "harmless as an attack path: firmware hardening only, a host that clears it injects nothing",
+   "name": "opt/ovmf/PcdSetNxForStack"
+  },
+  {
+   "group": "opt/ovmf/X-PciMmio64Mb, etc/hardware-info, etc/reserved-memory-end",
+   "handling": "harmless before the check: the aperture lands in PCI0._CRS (in the platform-table transcript); FW-3 removes the option-ROM effect of a zero aperture",
+   "name": "opt/ovmf/X-PciMmio64Mb"
+  }
+ ],
+ "rule": "each fw_cfg item the checking firmware consumes is in the platform-table transcript and checked before its effect is used, or its use before the check is recorded as harmless (handling); a name the amd-sev-checked build cannot consume is recorded with its reason (not_linked, removed_at_build)",
+ "schema": "chutes.amd-sev-checked-fwcfg-names.v1",
+ "selectors": [
+  {
+   "group": "bootorder, BootMenu, etc/boot-menu-wait, opt/org.tianocore/EFIShellSupport, opt/org.tianocore/FirmwareSetupSupport",
+   "handling": "harmless: a measured direct boot that returns is fatal (FW-2); no shell is built; hotkeys are not registered under PcdBootRestrictToFirmware",
+   "name": "QemuFwCfgItemBootMenu"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemCommandLineData"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemCommandLineSize"
+  },
+  {
+   "group": "the fixed selectors QemuFwCfgItemSignature, QemuFwCfgItemInterfaceVersion, QemuFwCfgItemFileDir",
+   "handling": "harmless: identity and directory reads; a host can only present or hide items, each handled by its own entry (a hidden etc/table-loader refuses, FW-4 item 3)",
+   "name": "QemuFwCfgItemFileDir"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemInitrdData"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemInitrdSize"
+  },
+  {
+   "group": "the fixed selectors QemuFwCfgItemSignature, QemuFwCfgItemInterfaceVersion, QemuFwCfgItemFileDir",
+   "handling": "harmless: identity and directory reads; a host can only present or hide items, each handled by its own entry (a hidden etc/table-loader refuses, FW-4 item 3)",
+   "name": "QemuFwCfgItemInterfaceVersion"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemKernelData"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemKernelSetupData"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemKernelSetupSize"
+  },
+  {
+   "group": "kernel, initrd, cmdline (traditional or etc/boot/...); any other etc/boot/*; IGVM data HOBs",
+   "handling": "kernel, initrd and cmdline verified against the launch-measured hashes table (FW-1 (c): no absent-entry success); any other named blob refused (FW-1 (a)); an IGVM data HOB refused while the table exists (FW-1 (b))",
+   "name": "QemuFwCfgItemKernelSize"
+  },
+  {
+   "group": "the fixed selectors QemuFwCfgItemSignature, QemuFwCfgItemInterfaceVersion, QemuFwCfgItemFileDir",
+   "handling": "harmless: identity and directory reads; a host can only present or hide items, each handled by its own entry (a hidden etc/table-loader refuses, FW-4 item 3)",
+   "name": "QemuFwCfgItemSignature"
+  },
+  {
+   "group": "QemuFwCfgItemSmpCpuCount and the CPU-hotplug register block",
+   "handling": "harmless before the check: firmware-internal MP initialisation; the vCPUs that can run are bound by the launch digest and the guest kernel's CPU set is the MADT's (in the platform-table transcript); a hostile count costs availability only",
+   "name": "QemuFwCfgItemSmpCpuCount"
+  }
+ ],
+ "version": 1
+}

@@ -1,0 +1,58 @@
+# The edk2 toolchain image of the amd-sev-checked firmware recipe. Both SEV-SNP firmware locks name
+# it by digest (container_image), and build-reproducible.py runs it with --pull=never
+# --network=none, so every build tool comes from this image; the recipe checks their versions
+# inside it before the build.
+#
+# `make toolchain` (scripts/build-toolchain-image.sh) builds it reproducibly from the build
+# arguments in Dockerfile.edk2-toolchain.args and checks its manifest digest against the locks.
+# Every package comes from the snapshot archive: the named tools at the exact versions the build
+# arguments give (none has a default), the rest of their closure as the snapshot has it. The
+# install layer drops the files that record the install time (apt and dpkg logs, the ldconfig
+# auxiliary cache).
+FROM ubuntu:26.04@sha256:da6fc2be547864451aa253836dd926da33623312df4a9a243e35dc877c378a78
+
+# 20260913T000000Z is the first snapshot after the base image was built (2026-09-12T10:24:38Z). The
+# base carries libc6 2.43-2ubuntu2.4 and a perl newer than earlier snapshots have, and apt does not
+# downgrade them, so no install resolves at an earlier snapshot.
+ARG SNAPSHOT=20260913T000000Z
+ARG GCC_VERSION
+ARG GXX_VERSION
+ARG MAKE_VERSION
+ARG NASM_VERSION
+ARG ACPICA_TOOLS_VERSION
+ARG UUID_DEV_VERSION
+ARG PYTHON3_VERSION
+ARG PYTHON_IS_PYTHON3_VERSION
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# snapshot.ubuntu.com redirects every http request to https, and the base has no CA bundle, so apt
+# runs with TLS peer verification off for that host only (a snippet written before the index update
+# and removed with the package lists). Integrity does not rest on TLS: the Signed-By keyring
+# authenticates InRelease, whose hashes chain to every index and package at the pinned snapshot;
+# the named tools are installed at exact versions; the rest of the closure is fixed by the snapshot.
+RUN set -eu; \
+    for required in GCC_VERSION GXX_VERSION MAKE_VERSION NASM_VERSION ACPICA_TOOLS_VERSION \
+                    UUID_DEV_VERSION PYTHON3_VERSION PYTHON_IS_PYTHON3_VERSION; do \
+        eval "value=\${${required}:-}"; \
+        if [ -z "$value" ]; then echo "build argument ${required} is required" >&2; exit 1; fi; \
+    done; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
+    printf 'Types: deb\nURIs: http://snapshot.ubuntu.com/ubuntu/%s\nSuites: resolute resolute-updates resolute-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+        "${SNAPSHOT}" > /etc/apt/sources.list.d/ubuntu-snapshot.sources; \
+    printf 'Acquire::https::snapshot.ubuntu.com::Verify-Peer "false";\nAcquire::https::snapshot.ubuntu.com::Verify-Host "false";\n' \
+        > /etc/apt/apt.conf.d/99chutes-snapshot-signed-only; \
+    apt-get update; \
+    apt-get install --no-install-recommends --yes \
+        "gcc=${GCC_VERSION}" \
+        "g++=${GXX_VERSION}" \
+        "make=${MAKE_VERSION}" \
+        "nasm=${NASM_VERSION}" \
+        "acpica-tools=${ACPICA_TOOLS_VERSION}" \
+        "uuid-dev=${UUID_DEV_VERSION}" \
+        "python3=${PYTHON3_VERSION}" \
+        "python-is-python3=${PYTHON_IS_PYTHON3_VERSION}"; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99chutes-snapshot-signed-only; \
+    rm -f /var/log/dpkg.log /var/log/alternatives.log /var/log/apt/history.log \
+          /var/log/apt/term.log /var/log/apt/eipp.log.xz /var/cache/ldconfig/aux-cache

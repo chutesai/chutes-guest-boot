@@ -1,0 +1,135 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-C: SEV-SNP, a user-mode CPUID takes no run-time host input.
+
+snp_cpuid_postprocess() asks the hypervisor for leaves 0x1 (EBX[31:24], EDX[9]), 0xB (EDX) and
+0x8000001E (EAX, EBX[7:0], ECX[7:0]) and computes leaf 0xD subleaf 1's XSAVE size from an
+MSR_IA32_XSS read the host can intercept. vc-handle.c (kernel-only, before its
+#include "vc-shared.c") gains a per-CPU cache filled once per CPU, in kernel mode, when the CPU
+comes online: a CPU-hotplug online callback (registered from an arch initcall on SEV-SNP guests,
+before any user mode) executes those three leaves and leaf 0xD subleaf 1 through the unchanged
+kernel-mode CPUID path.
+vc_handle_cpuid_snp() (vc-shared.c) passes snp_cpuid() a callback that fills the hypervisor's
+answer from that cache for a user-mode CPUID (zeros for a leaf never cached) and answers a
+user-mode CPUID of leaf 0xD subleaf 1 from its cached entry before and without any snp_cpuid()
+call (zeros while the CPU's entry is not filled) -- that branch under #ifndef __BOOT_COMPRESSED,
+since the boot decompressor compiles vc-shared.c too. The shared snp_cpuid_postprocess()
+(arch/x86/boot/startup/sev-shared.c) and every kernel-mode CPUID are unchanged.
+
+--- a/arch/x86/coco/sev/vc-handle.c
++++ b/arch/x86/coco/sev/vc-handle.c
+@@ -351,6 +351,90 @@
+ 	return ES_EXCEPTION;
+ }
+ 
++/*
++ * K-C: the run-time host inputs of a user-mode CPUID, cached per CPU.
++ * snp_cpuid_postprocess() asks the hypervisor for leaves 0x1, 0xB and
++ * 0x8000001E and reads MSR_IA32_XSS (which the host can intercept) for leaf
++ * 0xD subleaf 1. Each CPU runs those four CPUIDs once in kernel mode when it
++ * comes online and keeps the answers; a user-mode CPUID is answered from them
++ * (zeros while a CPU's entry is not filled), never from the host.
++ */
++static const u32 snp_cpuid_cached_leaves[][2] = {
++	{ 0x1, 0 }, { 0xb, 0 }, { 0x8000001e, 0 }, { 0xd, 1 },
++};
++
++static DEFINE_PER_CPU(struct cpuid_leaf, snp_cpuid_cache[ARRAY_SIZE(snp_cpuid_cached_leaves)]);
++
++/* The hypervisor's answer for snp_cpuid_postprocess(), from this CPU's cache. */
++static void snp_cpuid_from_cache(void *ctx, struct cpuid_leaf *leaf)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(snp_cpuid_cached_leaves) - 1; i++) {
++		const struct cpuid_leaf *cached = this_cpu_ptr(&snp_cpuid_cache[i]);
++
++		if (cached->fn == leaf->fn) {
++			leaf->eax = cached->eax;
++			leaf->ebx = cached->ebx;
++			leaf->ecx = cached->ecx;
++			leaf->edx = cached->edx;
++			return;
++		}
++	}
++	leaf->eax = leaf->ebx = leaf->ecx = leaf->edx = 0;
++}
++
++/* Leaf 0xD subleaf 1, complete, from this CPU's cache. */
++static void snp_cpuid_xsave_from_cache(struct cpuid_leaf *leaf)
++{
++	const struct cpuid_leaf *cached =
++		this_cpu_ptr(&snp_cpuid_cache[ARRAY_SIZE(snp_cpuid_cached_leaves) - 1]);
++
++	if (cached->fn == 0xd && cached->subfn == 1) {
++		leaf->eax = cached->eax;
++		leaf->ebx = cached->ebx;
++		leaf->ecx = cached->ecx;
++		leaf->edx = cached->edx;
++	} else {
++		leaf->eax = leaf->ebx = leaf->ecx = leaf->edx = 0;
++	}
++}
++
++static int snp_cpuid_cache_online(unsigned int cpu)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(snp_cpuid_cached_leaves); i++) {
++		struct cpuid_leaf *cached = per_cpu_ptr(&snp_cpuid_cache[i], cpu);
++		u32 eax, ebx, ecx, edx;
++
++		/* The unchanged kernel-mode path: a #VC through the GHCB. */
++		cpuid_count(snp_cpuid_cached_leaves[i][0], snp_cpuid_cached_leaves[i][1],
++			    &eax, &ebx, &ecx, &edx);
++		cached->eax = eax;
++		cached->ebx = ebx;
++		cached->ecx = ecx;
++		cached->edx = edx;
++		cached->subfn = snp_cpuid_cached_leaves[i][1];
++		WRITE_ONCE(cached->fn, snp_cpuid_cached_leaves[i][0]);
++	}
++
++	return 0;
++}
++
++static int __init snp_cpuid_cache_init(void)
++{
++	int ret;
++
++	if (!cc_platform_has(CC_ATTR_GUEST_SEV_SNP))
++		return 0;
++
++	ret = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "x86/sev:cpuid-cache",
++				snp_cpuid_cache_online, NULL);
++	return ret < 0 ? ret : 0;
++}
++arch_initcall(snp_cpuid_cache_init);
++
+ #define sev_printk(fmt, ...)		printk(fmt, ##__VA_ARGS__)
+ #define error(v)
+ 
+--- a/arch/x86/coco/sev/vc-shared.c
++++ b/arch/x86/coco/sev/vc-shared.c
+@@ -515,6 +515,22 @@ static int vc_handle_cpuid_snp(struct ghcb *ghcb, struct es_em_ctxt *ctxt)
+ 
+ 	leaf.fn = regs->ax;
+ 	leaf.subfn = regs->cx;
++#ifndef __BOOT_COMPRESSED
++	/*
++	 * K-C: a user-mode CPUID takes no run-time host input: the
++	 * hypervisor-supplied fields come from this CPU's online-time cache, and
++	 * leaf 0xD subleaf 1 is answered from its cached entry before and without
++	 * any snp_cpuid() call (no MSR_IA32_XSS read at run time).
++	 */
++	if (user_mode(regs) && (sev_status & MSR_AMD64_SEV_SNP_ENABLED)) {
++		if (leaf.fn == 0xd && leaf.subfn == 1) {
++			snp_cpuid_xsave_from_cache(&leaf);
++			ret = 0;
++		} else {
++			ret = snp_cpuid(snp_cpuid_from_cache, NULL, &leaf);
++		}
++	} else
++#endif
+ 	ret = snp_cpuid(snp_cpuid_hv_ghcb, &ctx, &leaf);
+ 	if (!ret) {
+ 		regs->ax = leaf.eax;

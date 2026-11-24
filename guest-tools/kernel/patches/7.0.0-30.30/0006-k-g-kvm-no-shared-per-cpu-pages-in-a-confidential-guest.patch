@@ -1,0 +1,65 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-G: no KVM steal time, async page faults or PV EOI in a confidential guest.
+
+Under CC_ATTR_GUEST_MEM_ENCRYPT, kvm_guest_init() registers no steal time (nor the
+vcpu_is_preempted hook and the PV TLB flush that read the steal-time page's preempted flag), no
+PV EOI and no async page faults, and kvm_guest_cpu_init() writes none of their MSRs: on SEV-SNP
+their per-CPU pages are decrypted and host-written, and steal time reaches every process through
+/proc/stat. Harmless on TDX, where those pages stay private.
+
+--- a/arch/x86/kernel/kvm.c
++++ b/arch/x86/kernel/kvm.c
+@@ -365,6 +365,10 @@ static void kvm_guest_cpu_init(void)
+ 
+ static void kvm_guest_cpu_init(void)
+ {
++	/* K-G: no host-written per-CPU page in a confidential guest. */
++	if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT))
++		return;
++
+ 	if (kvm_para_has_feature(KVM_FEATURE_ASYNC_PF_INT) && kvmapf) {
+ 		u64 pa;
+ 
+@@ -831,6 +835,13 @@ static void __init kvm_guest_init(void)
+ 
+ static void __init kvm_guest_init(void)
+ {
++	/*
++	 * K-G: a confidential guest registers no steal time (nor the
++	 * vcpu_is_preempted hook and the PV TLB flush that read the steal-time
++	 * page), PV EOI or async page faults: on SEV-SNP their per-CPU pages are
++	 * decrypted and host-written.
++	 */
++	bool shared_pages = !cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT);
+ 	int i;
+ 
+ 	paravirt_ops_setup();
+@@ -838,7 +849,7 @@ static void __init kvm_guest_init(void)
+ 	for (i = 0; i < KVM_TASK_SLEEP_HASHSIZE; i++)
+ 		raw_spin_lock_init(&async_pf_sleepers[i].lock);
+ 
+-	if (kvm_para_has_feature(KVM_FEATURE_STEAL_TIME)) {
++	if (shared_pages && kvm_para_has_feature(KVM_FEATURE_STEAL_TIME)) {
+ 		has_steal_clock = 1;
+ 		static_call_update(pv_steal_clock, kvm_steal_clock);
+ 
+@@ -848,16 +859,16 @@ static void __init kvm_guest_init(void)
+ #endif
+ 	}
+ 
+-	if (kvm_para_has_feature(KVM_FEATURE_PV_EOI))
++	if (shared_pages && kvm_para_has_feature(KVM_FEATURE_PV_EOI))
+ 		apic_update_callback(eoi, kvm_guest_apic_eoi_write);
+ 
+-	if (kvm_para_has_feature(KVM_FEATURE_ASYNC_PF_INT) && kvmapf) {
++	if (shared_pages && kvm_para_has_feature(KVM_FEATURE_ASYNC_PF_INT) && kvmapf) {
+ 		static_branch_enable(&kvm_async_pf_enabled);
+ 		sysvec_install(HYPERVISOR_CALLBACK_VECTOR, sysvec_kvm_asyncpf_interrupt);
+ 	}
+ 
+ #ifdef CONFIG_SMP
+-	if (pv_tlb_flush_supported()) {
++	if (shared_pages && pv_tlb_flush_supported()) {
+ 		pv_ops.mmu.flush_tlb_multi = kvm_flush_tlb_multi;
+ 		pr_info("KVM setup pv remote TLB flush\n");
+ 	}

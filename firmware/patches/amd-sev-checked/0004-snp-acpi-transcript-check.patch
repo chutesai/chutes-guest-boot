@@ -1,0 +1,917 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Subject: [PATCH 4/4] OvmfPkg: SEV-SNP platform-table transcript check (FW-4)
+
+The checking AmdSev firmware of Chutes: the SEV-SNP platform-table check.
+
+1. ChutesPlatformTableGuardLib, AcpiPlatformDxe's TpmMeasurementLib instance
+   (a module-scoped <LibraryClasses> override in AmdSevX64.dsc): in an SEV-SNP
+   guest DxeAcpiPlatformLib's two existing TpmMeasureAndLogData () calls -- the
+   etc/table-loader script as read, then each QEMU_LOADER_ALLOCATE blob as
+   fetched -- fold T <- SHA-384 (T || SHA-384 (data))
+   ("ovmf-fwcfg-transcript-v1"); outside one it records nothing. The decision
+   code is the portable C99 core ChutesPlatformTableGuardCore.c (no edk2
+   header), which firmware/platform_guard_vectors.py compiles and runs over
+   the transcript vectors in the unit tests and inside the build container; the
+   library is its edk2 shim.
+2. One ChutesPlatformTableGuardCheck () call in InstallQemuFwCfgTables (),
+   after the first pass and before the second pass allocates InstalledKey: the
+   cmdline file of the QEMU kernel loader file system (the bytes VerifyBlob ()
+   matched against the launch-measured hashes table) is parsed for the one
+   chutes.platform_tables= token; no token is unchecked (owner VMs), a member
+   continues, anything else refuses.
+3. InstallAcpiTables () refuses, in an SEV-SNP guest, the Cloud-Hypervisor
+   installer and every error of the QEMU fw_cfg installer instead of logging it.
+4. The refusal: one line on the serial port naming T and the item count, then
+   CpuDeadLoop ().
+
+--- /dev/null
++++ b/OvmfPkg/Include/Library/ChutesPlatformTableGuardLib.h
+@@ -0,0 +1,44 @@
++/** @file
++  Chutes FW-4: the SEV-SNP platform-table check of the amd-sev-checked firmware.
++
++  ChutesPlatformTableGuardLib is AcpiPlatformDxe's TpmMeasurementLib instance
++  (AmdSevX64.dsc <LibraryClasses> override): in an SEV-SNP guest every
++  TpmMeasureAndLogData call of DxeAcpiPlatformLib -- the etc/table-loader script as
++  read, then each QEMU_LOADER_ALLOCATE blob as fetched -- folds into the transcript
++  these two functions decide on. Outside an SEV-SNP guest both return at once.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#ifndef CHUTES_PLATFORM_TABLE_GUARD_LIB_H_
++#define CHUTES_PLATFORM_TABLE_GUARD_LIB_H_
++
++/**
++  The comparison point of InstallQemuFwCfgTables (), after the loader's first pass and
++  before the second pass installs any table: in an SEV-SNP guest, read the verified
++  cmdline file of the QEMU kernel loader file system and compare the transcript with
++  its chutes.platform_tables= token. No token: unchecked, return. A member: return.
++  Anything else (no file system or cmdline file, two or malformed tokens, not a
++  member): one refusal line on the serial port, then CpuDeadLoop ().
++**/
++VOID
++EFIAPI
++ChutesPlatformTableGuardCheck (
++  VOID
++  );
++
++/**
++  In an SEV-SNP guest, refuse a table installer that is not the checked QEMU fw_cfg
++  path, or an error of that path: one refusal line, then CpuDeadLoop ().
++
++  @param[in]  Installer  The installer refused (named in the refusal line).
++  @param[in]  Status     The status it returned.
++**/
++VOID
++EFIAPI
++ChutesPlatformTableGuardRefuseInstaller (
++  IN CONST CHAR8  *Installer,
++  IN EFI_STATUS   Status
++  );
++
++#endif
+--- /dev/null
++++ b/OvmfPkg/Library/ChutesPlatformTableGuardLib/ChutesPlatformTableGuardCore.h
+@@ -0,0 +1,91 @@
++/** @file
++  Chutes FW-4: the portable decision core of the SEV-SNP platform-table check.
++
++  C99 with no edk2 header and no C library header: the same two files are compiled
++  into the checking firmware (ChutesPlatformTableGuardLib) and, for the tests,
++  into a shared object that platform_guard_vectors.py drives over the transcript vectors.
++
++  Transcript (enforcement "ovmf-fwcfg-transcript-v1"):
++    T_0 = 48 zero bytes; T_i = SHA-384 (T_{i-1} || SHA-384 (item_i)),
++  over the etc/table-loader script as read, then each QEMU_LOADER_ALLOCATE blob as
++  fetched, in loader order, before any pointer or checksum patching; rendered as 96
++  lowercase hex digits.
++
++  Token: chutes.platform_tables=<m1>[,<m2>...] in the kernel-hashes
++  verified command line; each member 96 lowercase hex digits, strictly ascending,
++  1 to 16 members, exactly one token per command line.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#ifndef CHUTES_PLATFORM_TABLE_GUARD_CORE_H_
++#define CHUTES_PLATFORM_TABLE_GUARD_CORE_H_
++
++#define CHUTES_PTG_ENFORCEMENT  "ovmf-fwcfg-transcript-v1"
++#define CHUTES_PTG_TOKEN_KEY    "chutes.platform_tables="
++#define CHUTES_PTG_DIGEST_SIZE  48
++#define CHUTES_PTG_HEX_SIZE     96
++#define CHUTES_PTG_MAX_MEMBERS  16
++
++#define CHUTES_PTG_ACCEPT     0
++#define CHUTES_PTG_UNCHECKED  1
++#define CHUTES_PTG_REFUSE     2
++
++//
++// SHA-384 of First || Second (either part may be empty) into Digest (48 bytes).
++// Returns nonzero on success. Digest never overlaps First or Second.
++//
++typedef int (*CHUTES_PTG_SHA384) (
++  void                 *Context,
++  const unsigned char  *First,
++  unsigned long        FirstSize,
++  const unsigned char  *Second,
++  unsigned long        SecondSize,
++  unsigned char        *Digest
++  );
++
++typedef struct {
++  unsigned char    Transcript[2][CHUTES_PTG_DIGEST_SIZE];
++  unsigned int     Current;
++  unsigned int     Failed;
++  unsigned long    Items;
++} CHUTES_PTG_STATE;
++
++unsigned long
++ChutesPtgStateSize (
++  void
++  );
++
++void
++ChutesPtgInit (
++  CHUTES_PTG_STATE  *State
++  );
++
++int
++ChutesPtgExtend (
++  CHUTES_PTG_STATE     *State,
++  CHUTES_PTG_SHA384    Sha384,
++  void                 *Context,
++  const unsigned char  *Data,
++  unsigned long        Size
++  );
++
++unsigned long
++ChutesPtgItems (
++  const CHUTES_PTG_STATE  *State
++  );
++
++void
++ChutesPtgRender (
++  const CHUTES_PTG_STATE  *State,
++  char                    *Hex
++  );
++
++int
++ChutesPtgDecide (
++  const CHUTES_PTG_STATE  *State,
++  const char              *CommandLine,
++  unsigned long           Size
++  );
++
++#endif
+--- /dev/null
++++ b/OvmfPkg/Library/ChutesPlatformTableGuardLib/ChutesPlatformTableGuardCore.c
+@@ -0,0 +1,283 @@
++/** @file
++  Chutes FW-4: the portable decision core of the SEV-SNP platform-table check
++  (the transcript and the token; see ChutesPlatformTableGuardCore.h).
++
++  No edk2 header, no C library header and no library call: byte loops only, the
++  zeroing through a volatile pointer, so a compiler never needs memset or memcpy.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include "ChutesPlatformTableGuardCore.h"
++
++static const char  mChutesPtgHexDigits[] = "0123456789abcdef";
++static const char  mChutesPtgKey[]       = CHUTES_PTG_TOKEN_KEY;
++
++#define CHUTES_PTG_KEY_SIZE     (sizeof (mChutesPtgKey) - 1)
++#define CHUTES_PTG_MEMBER_STEP  (CHUTES_PTG_HEX_SIZE + 1)
++
++unsigned long
++ChutesPtgStateSize (
++  void
++  )
++{
++  return (unsigned long)sizeof (CHUTES_PTG_STATE);
++}
++
++void
++ChutesPtgInit (
++  CHUTES_PTG_STATE  *State
++  )
++{
++  volatile unsigned char  *Bytes;
++  unsigned long           Index;
++
++  Bytes = (volatile unsigned char *)State;
++  for (Index = 0; Index < (unsigned long)sizeof (CHUTES_PTG_STATE); Index++) {
++    Bytes[Index] = 0;
++  }
++}
++
++int
++ChutesPtgExtend (
++  CHUTES_PTG_STATE     *State,
++  CHUTES_PTG_SHA384    Sha384,
++  void                 *Context,
++  const unsigned char  *Data,
++  unsigned long        Size
++  )
++{
++  unsigned char  ItemDigest[CHUTES_PTG_DIGEST_SIZE];
++  unsigned int   Next;
++
++  if (State->Failed != 0) {
++    return 0;
++  }
++
++  if ((Sha384 == 0) || ((Data == 0) && (Size != 0))) {
++    State->Failed = 1;
++    return 0;
++  }
++
++  if (!Sha384 (Context, Data, Size, 0, 0, ItemDigest)) {
++    State->Failed = 1;
++    return 0;
++  }
++
++  Next = State->Current ^ 1U;
++  if (!Sha384 (
++         Context,
++         State->Transcript[State->Current],
++         CHUTES_PTG_DIGEST_SIZE,
++         ItemDigest,
++         CHUTES_PTG_DIGEST_SIZE,
++         State->Transcript[Next]
++         ))
++  {
++    State->Failed = 1;
++    return 0;
++  }
++
++  State->Current = Next;
++  State->Items++;
++  return 1;
++}
++
++unsigned long
++ChutesPtgItems (
++  const CHUTES_PTG_STATE  *State
++  )
++{
++  return State->Items;
++}
++
++void
++ChutesPtgRender (
++  const CHUTES_PTG_STATE  *State,
++  char                    *Hex
++  )
++{
++  const unsigned char  *Digest;
++  unsigned long        Index;
++
++  Digest = State->Transcript[State->Current];
++  for (Index = 0; Index < CHUTES_PTG_DIGEST_SIZE; Index++) {
++    Hex[2 * Index]     = mChutesPtgHexDigits[Digest[Index] >> 4];
++    Hex[2 * Index + 1] = mChutesPtgHexDigits[Digest[Index] & 0x0F];
++  }
++
++  Hex[CHUTES_PTG_HEX_SIZE] = '\0';
++}
++
++static int
++ChutesPtgIsLowerHex (
++  char  Character
++  )
++{
++  return ((Character >= '0') && (Character <= '9')) ||
++         ((Character >= 'a') && (Character <= 'f'));
++}
++
++//
++// The key, bare or with its '=': "chutes.platform_tables" or "chutes.platform_tables=...".
++//
++static int
++ChutesPtgIsKeyToken (
++  const char     *Token,
++  unsigned long  Length
++  )
++{
++  unsigned long  Index;
++  unsigned long  Compare;
++
++  if (Length < CHUTES_PTG_KEY_SIZE - 1) {
++    return 0;
++  }
++
++  Compare = (Length == CHUTES_PTG_KEY_SIZE - 1) ? Length : CHUTES_PTG_KEY_SIZE;
++  for (Index = 0; Index < Compare; Index++) {
++    if (Token[Index] != mChutesPtgKey[Index]) {
++      return 0;
++    }
++  }
++
++  return 1;
++}
++
++//
++// Lexicographic order of two 96-digit members.
++//
++static int
++ChutesPtgCompareMembers (
++  const char  *Left,
++  const char  *Right
++  )
++{
++  unsigned long  Index;
++
++  for (Index = 0; Index < CHUTES_PTG_HEX_SIZE; Index++) {
++    if (Left[Index] != Right[Index]) {
++      return ((unsigned char)Left[Index] < (unsigned char)Right[Index]) ? -1 : 1;
++    }
++  }
++
++  return 0;
++}
++
++int
++ChutesPtgDecide (
++  const CHUTES_PTG_STATE  *State,
++  const char              *CommandLine,
++  unsigned long           Size
++  )
++{
++  unsigned long  Index;
++  unsigned long  Start;
++  unsigned long  End;
++  unsigned long  TokenStart;
++  unsigned long  TokenEnd;
++  unsigned long  Tokens;
++  unsigned long  Value;
++  unsigned long  ValueLength;
++  unsigned long  Members;
++  unsigned long  Member;
++  unsigned long  Offset;
++  unsigned long  Digit;
++  char           Rendered[CHUTES_PTG_HEX_SIZE + 1];
++
++  //
++  // NUL-terminated ASCII with no other NUL (the verified cmdline file as read).
++  //
++  if ((CommandLine == 0) || (Size == 0) || (CommandLine[Size - 1] != '\0')) {
++    return CHUTES_PTG_REFUSE;
++  }
++
++  for (Index = 0; Index + 1 < Size; Index++) {
++    if ((CommandLine[Index] == '\0') || ((unsigned char)CommandLine[Index] > 0x7F)) {
++      return CHUTES_PTG_REFUSE;
++    }
++  }
++
++  //
++  // Space-separated tokens; count the ones naming the key.
++  //
++  Tokens     = 0;
++  TokenStart = 0;
++  TokenEnd   = 0;
++  Index      = 0;
++  while (Index + 1 < Size) {
++    while ((Index + 1 < Size) && (CommandLine[Index] == ' ')) {
++      Index++;
++    }
++
++    Start = Index;
++    while ((Index + 1 < Size) && (CommandLine[Index] != ' ')) {
++      Index++;
++    }
++
++    End = Index;
++    if ((End > Start) && ChutesPtgIsKeyToken (CommandLine + Start, End - Start)) {
++      Tokens++;
++      TokenStart = Start;
++      TokenEnd   = End;
++    }
++  }
++
++  if (Tokens == 0) {
++    return CHUTES_PTG_UNCHECKED;
++  }
++
++  if ((Tokens != 1) || (TokenEnd - TokenStart < CHUTES_PTG_KEY_SIZE)) {
++    return CHUTES_PTG_REFUSE;
++  }
++
++  //
++  // 1 to 16 members of 96 lowercase hex digits, comma separated, strictly ascending.
++  //
++  Value       = TokenStart + CHUTES_PTG_KEY_SIZE;
++  ValueLength = TokenEnd - Value;
++  if ((ValueLength == 0) || ((ValueLength + 1) % CHUTES_PTG_MEMBER_STEP != 0)) {
++    return CHUTES_PTG_REFUSE;
++  }
++
++  Members = (ValueLength + 1) / CHUTES_PTG_MEMBER_STEP;
++  if ((Members < 1) || (Members > CHUTES_PTG_MAX_MEMBERS)) {
++    return CHUTES_PTG_REFUSE;
++  }
++
++  for (Member = 0; Member < Members; Member++) {
++    Offset = Value + Member * CHUTES_PTG_MEMBER_STEP;
++    for (Digit = 0; Digit < CHUTES_PTG_HEX_SIZE; Digit++) {
++      if (!ChutesPtgIsLowerHex (CommandLine[Offset + Digit])) {
++        return CHUTES_PTG_REFUSE;
++      }
++    }
++
++    if ((Member + 1 < Members) && (CommandLine[Offset + CHUTES_PTG_HEX_SIZE] != ',')) {
++      return CHUTES_PTG_REFUSE;
++    }
++
++    if ((Member > 0) &&
++        (ChutesPtgCompareMembers (
++           CommandLine + Offset - CHUTES_PTG_MEMBER_STEP,
++           CommandLine + Offset
++           ) >= 0))
++    {
++      return CHUTES_PTG_REFUSE;
++    }
++  }
++
++  if (State->Failed != 0) {
++    return CHUTES_PTG_REFUSE;
++  }
++
++  ChutesPtgRender (State, Rendered);
++  for (Member = 0; Member < Members; Member++) {
++    Offset = Value + Member * CHUTES_PTG_MEMBER_STEP;
++    if (ChutesPtgCompareMembers (Rendered, CommandLine + Offset) == 0) {
++      return CHUTES_PTG_ACCEPT;
++    }
++  }
++
++  return CHUTES_PTG_REFUSE;
++}
+--- /dev/null
++++ b/OvmfPkg/Library/ChutesPlatformTableGuardLib/ChutesPlatformTableGuardLib.c
+@@ -0,0 +1,327 @@
++/** @file
++  Chutes FW-4: the edk2 shim of the SEV-SNP platform-table check.
++
++  A TpmMeasurementLib instance linked into AcpiPlatformDxe only (AmdSevX64.dsc
++  <LibraryClasses> override). In an SEV-SNP guest (CcProbe () is AmdSev and
++  MemEncryptSevSnpIsEnabled ()), TpmMeasureAndLogData folds each measured buffer
++  -- the etc/table-loader script, then each QEMU_LOADER_ALLOCATE blob, as
++  DxeAcpiPlatformLib reads them -- into the transcript of the portable core, with
++  SHA-384 from BaseCryptLib; outside one it records nothing (the
++  TpmMeasurementLibNull behaviour it replaces). ChutesPlatformTableGuardCheck ()
++  compares the transcript with the chutes.platform_tables= token of the command
++  line the QEMU kernel loader file system publishes -- the bytes VerifyBlob ()
++  matched against the launch-measured hashes table, never a second fw_cfg read.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Uefi.h>
++#include <ConfidentialComputingGuestAttr.h>
++#include <Guid/QemuKernelLoaderFsMedia.h>
++#include <Protocol/DevicePath.h>
++#include <Protocol/SimpleFileSystem.h>
++#include <Library/BaseCryptLib.h>
++#include <Library/BaseLib.h>
++#include <Library/CcProbeLib.h>
++#include <Library/ChutesPlatformTableGuardLib.h>
++#include <Library/DebugLib.h>
++#include <Library/FileHandleLib.h>
++#include <Library/MemEncryptSevLib.h>
++#include <Library/MemoryAllocationLib.h>
++#include <Library/PrintLib.h>
++#include <Library/SerialPortLib.h>
++#include <Library/TpmMeasurementLib.h>
++#include <Library/UefiBootServicesTableLib.h>
++
++#include "ChutesPlatformTableGuardCore.h"
++
++//
++// The verified command line is at most a few KiB (the kernel keeps 2047 bytes); a
++// larger cmdline file refuses.
++//
++#define CHUTES_PTG_MAX_COMMAND_LINE  SIZE_64KB
++
++#pragma pack (1)
++typedef struct {
++  VENDOR_DEVICE_PATH          VenMediaNode;
++  EFI_DEVICE_PATH_PROTOCOL    EndNode;
++} CHUTES_PTG_LOADER_FS_DEVPATH;
++#pragma pack ()
++
++STATIC CONST CHUTES_PTG_LOADER_FS_DEVPATH  mChutesPtgLoaderFsDevicePath = {
++  {
++    {
++      MEDIA_DEVICE_PATH, MEDIA_VENDOR_DP,
++      { sizeof (VENDOR_DEVICE_PATH)       }
++    },
++    QEMU_KERNEL_LOADER_FS_MEDIA_GUID
++  },  {
++    END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE,
++    { sizeof (EFI_DEVICE_PATH_PROTOCOL) }
++  }
++};
++
++STATIC CHUTES_PTG_STATE  mChutesPtgState;
++STATIC BOOLEAN           mChutesPtgStarted = FALSE;
++
++STATIC
++BOOLEAN
++ChutesPtgIsSevSnp (
++  VOID
++  )
++{
++  return (BOOLEAN)((CcProbe () == CcGuestTypeAmdSev) && MemEncryptSevSnpIsEnabled ());
++}
++
++STATIC
++VOID
++ChutesPtgStart (
++  VOID
++  )
++{
++  if (!mChutesPtgStarted) {
++    ChutesPtgInit (&mChutesPtgState);
++    mChutesPtgStarted = TRUE;
++  }
++}
++
++//
++// SHA-384 of First || Second for the core (BaseCryptLib's streaming SHA-384).
++//
++STATIC
++int
++ChutesPtgSha384 (
++  void                 *Context,
++  const unsigned char  *First,
++  unsigned long        FirstSize,
++  const unsigned char  *Second,
++  unsigned long        SecondSize,
++  unsigned char        *Digest
++  )
++{
++  VOID     *HashContext;
++  BOOLEAN  Ok;
++
++  (VOID)Context;
++  HashContext = AllocatePool (Sha384GetContextSize ());
++  if (HashContext == NULL) {
++    return 0;
++  }
++
++  Ok = Sha384Init (HashContext);
++  if (Ok && (FirstSize != 0)) {
++    Ok = Sha384Update (HashContext, First, FirstSize);
++  }
++
++  if (Ok && (SecondSize != 0)) {
++    Ok = Sha384Update (HashContext, Second, SecondSize);
++  }
++
++  if (Ok) {
++    Ok = Sha384Final (HashContext, Digest);
++  }
++
++  FreePool (HashContext);
++  return Ok ? 1 : 0;
++}
++
++/**
++  One refusal line on the serial port (RELEASE builds compile DEBUG out), naming the
++  transcript and the item count -- public data that lets an operator compare an
++  honest-host refusal with the prediction -- then a dead loop.
++**/
++STATIC
++VOID
++ChutesPtgRefuse (
++  IN CONST CHAR8  *Reason,
++  IN EFI_STATUS   Status
++  )
++{
++  CHAR8  Line[320];
++  CHAR8  Transcript[CHUTES_PTG_HEX_SIZE + 1];
++  UINTN  Length;
++
++  ChutesPtgStart ();
++  ChutesPtgRender (&mChutesPtgState, Transcript);
++  Length = AsciiSPrint (
++             Line,
++             sizeof (Line),
++             "chutes platform tables: refused (%a, %r) T=%a items=%Lu\r\n",
++             Reason,
++             Status,
++             Transcript,
++             (UINT64)ChutesPtgItems (&mChutesPtgState)
++             );
++  SerialPortWrite ((UINT8 *)Line, Length);
++  CpuDeadLoop ();
++}
++
++STATIC
++EFI_STATUS
++ChutesPtgReadCommandLine (
++  OUT CHAR8  **CommandLine,
++  OUT UINTN  *Size
++  )
++{
++  EFI_STATUS                       Status;
++  EFI_DEVICE_PATH_PROTOCOL         *DevicePathNode;
++  EFI_HANDLE                       FsVolumeHandle;
++  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *FsProtocol;
++  EFI_FILE_HANDLE                  Root;
++  EFI_FILE_HANDLE                  File;
++  UINT64                           FileSize;
++  UINTN                            ReadSize;
++  CHAR8                            *Buffer;
++
++  FileSize       = 0;
++  ReadSize       = 0;
++  DevicePathNode = (EFI_DEVICE_PATH_PROTOCOL *)&mChutesPtgLoaderFsDevicePath;
++  Status         = gBS->LocateDevicePath (
++                          &gEfiSimpleFileSystemProtocolGuid,
++                          &DevicePathNode,
++                          &FsVolumeHandle
++                          );
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Status = gBS->HandleProtocol (
++                  FsVolumeHandle,
++                  &gEfiSimpleFileSystemProtocolGuid,
++                  (VOID **)&FsProtocol
++                  );
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Status = FsProtocol->OpenVolume (FsProtocol, &Root);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Status = Root->Open (Root, &File, L"cmdline", EFI_FILE_MODE_READ, 0);
++  if (EFI_ERROR (Status)) {
++    Root->Close (Root);
++    return Status;
++  }
++
++  Buffer = NULL;
++  Status = FileHandleGetSize (File, &FileSize);
++  if (!EFI_ERROR (Status) && ((FileSize == 0) || (FileSize > CHUTES_PTG_MAX_COMMAND_LINE))) {
++    Status = EFI_PROTOCOL_ERROR;
++  }
++
++  if (!EFI_ERROR (Status)) {
++    Buffer = AllocatePool ((UINTN)FileSize);
++    if (Buffer == NULL) {
++      Status = EFI_OUT_OF_RESOURCES;
++    }
++  }
++
++  if (!EFI_ERROR (Status)) {
++    ReadSize = (UINTN)FileSize;
++    Status   = File->Read (File, &ReadSize, Buffer);
++    if (!EFI_ERROR (Status) && (ReadSize != (UINTN)FileSize)) {
++      Status = EFI_PROTOCOL_ERROR;
++    }
++  }
++
++  File->Close (File);
++  Root->Close (Root);
++  if (EFI_ERROR (Status)) {
++    if (Buffer != NULL) {
++      FreePool (Buffer);
++    }
++
++    return Status;
++  }
++
++  *CommandLine = Buffer;
++  *Size        = (UINTN)FileSize;
++  return EFI_SUCCESS;
++}
++
++/**
++  Fold the measured buffer into the platform-table transcript (SEV-SNP guests only).
++
++  @retval EFI_SUCCESS  Always: a failed fold marks the transcript failed, which the
++                       comparison point refuses.
++**/
++EFI_STATUS
++EFIAPI
++TpmMeasureAndLogData (
++  IN UINT32  PcrIndex,
++  IN UINT32  EventType,
++  IN VOID    *EventLog,
++  IN UINT32  LogLen,
++  IN VOID    *HashData,
++  IN UINT64  HashDataLen
++  )
++{
++  if (!ChutesPtgIsSevSnp ()) {
++    return EFI_SUCCESS;
++  }
++
++  ChutesPtgStart ();
++  ChutesPtgExtend (
++    &mChutesPtgState,
++    ChutesPtgSha384,
++    NULL,
++    (CONST UINT8 *)HashData,
++    (unsigned long)HashDataLen
++    );
++  return EFI_SUCCESS;
++}
++
++VOID
++EFIAPI
++ChutesPlatformTableGuardCheck (
++  VOID
++  )
++{
++  EFI_STATUS  Status;
++  CHAR8       *CommandLine;
++  UINTN       Size;
++  int         Decision;
++
++  if (!ChutesPtgIsSevSnp ()) {
++    return;
++  }
++
++  ChutesPtgStart ();
++  CommandLine = NULL;
++  Size        = 0;
++  Status      = ChutesPtgReadCommandLine (&CommandLine, &Size);
++  if (EFI_ERROR (Status) || (CommandLine == NULL)) {
++    ChutesPtgRefuse ("no verified command line", Status);
++    return;
++  }
++
++  Decision = ChutesPtgDecide (&mChutesPtgState, CommandLine, (unsigned long)Size);
++  FreePool (CommandLine);
++  if (Decision == CHUTES_PTG_ACCEPT) {
++    DEBUG ((DEBUG_INFO, "%a: platform tables admitted\n", __func__));
++    return;
++  }
++
++  if (Decision == CHUTES_PTG_UNCHECKED) {
++    DEBUG ((DEBUG_INFO, "%a: untokened command line, tables unchecked\n", __func__));
++    return;
++  }
++
++  ChutesPtgRefuse ("tables are not a member of the command line's set", EFI_SECURITY_VIOLATION);
++}
++
++VOID
++EFIAPI
++ChutesPlatformTableGuardRefuseInstaller (
++  IN CONST CHAR8  *Installer,
++  IN EFI_STATUS   Status
++  )
++{
++  if (!ChutesPtgIsSevSnp ()) {
++    return;
++  }
++
++  ChutesPtgRefuse (Installer, Status);
++}
+--- /dev/null
++++ b/OvmfPkg/Library/ChutesPlatformTableGuardLib/ChutesPlatformTableGuardLib.inf
+@@ -0,0 +1,48 @@
++## @file
++#  Chutes FW-4: the SEV-SNP platform-table check of the amd-sev-checked firmware.
++#
++#  AcpiPlatformDxe's TpmMeasurementLib instance (AmdSevX64.dsc <LibraryClasses>
++#  override): DxeAcpiPlatformLib's two TpmMeasureAndLogData calls feed the transcript
++#  with no hunk at either call site; InstallQemuFwCfgTables () calls
++#  ChutesPlatformTableGuardCheck () between the loader's passes. The decision code is
++#  the portable core ChutesPlatformTableGuardCore.c; this library is its edk2 shim.
++#
++#  SPDX-License-Identifier: BSD-2-Clause-Patent
++##
++
++[Defines]
++  INF_VERSION                    = 0x00010005
++  BASE_NAME                      = ChutesPlatformTableGuardLib
++  FILE_GUID                      = 4b1d9f0e-7c3a-4e52-9d6b-2a8f5c0e71d3
++  MODULE_TYPE                    = DXE_DRIVER
++  VERSION_STRING                 = 1.0
++  LIBRARY_CLASS                  = TpmMeasurementLib|DXE_DRIVER
++
++[Sources]
++  ChutesPlatformTableGuardCore.c
++  ChutesPlatformTableGuardCore.h
++  ChutesPlatformTableGuardLib.c
++
++[Packages]
++  CryptoPkg/CryptoPkg.dec
++  MdeModulePkg/MdeModulePkg.dec
++  MdePkg/MdePkg.dec
++  OvmfPkg/OvmfPkg.dec
++
++[LibraryClasses]
++  BaseCryptLib
++  BaseLib
++  CcProbeLib
++  DebugLib
++  FileHandleLib
++  MemEncryptSevLib
++  MemoryAllocationLib
++  PrintLib
++  SerialPortLib
++  UefiBootServicesTableLib
++
++[Guids]
++  gQemuKernelLoaderFsMediaGuid
++
++[Protocols]
++  gEfiSimpleFileSystemProtocolGuid
+--- a/OvmfPkg/Library/AcpiPlatformLib/QemuFwCfgAcpi.c
++++ b/OvmfPkg/Library/AcpiPlatformLib/QemuFwCfgAcpi.c
+@@ -14,6 +14,7 @@
+ #include <Library/AcpiPlatformLib.h>
+ #include <Library/BaseLib.h>                  // AsciiStrCmp()
+ #include <Library/BaseMemoryLib.h>            // CopyMem()
++#include <Library/ChutesPlatformTableGuardLib.h>
+ #include <Library/DebugLib.h>                 // DEBUG()
+ #include <Library/MemoryAllocationLib.h>      // AllocatePool()
+ #include <Library/OrderedCollectionLib.h>     // OrderedCollectionMin()
+@@ -1246,6 +1247,15 @@ InstallQemuFwCfgTables (
+     }
+   }
+ 
++  //
++  // Chutes FW-4: the comparison point. The table-loader script and every
++  // QEMU_LOADER_ALLOCATE blob have been folded into the transcript as they were
++  // read (TpmMeasureAndLogData); in an SEV-SNP guest the transcript must be a
++  // member of the set the kernel-hashes-verified command line names, else the
++  // guest stops here, before any table is installed.
++  //
++  ChutesPlatformTableGuardCheck ();
++
+   InstalledKey = AllocatePool (INSTALLED_TABLES_MAX * sizeof *InstalledKey);
+   if (InstalledKey == NULL) {
+     Status = EFI_OUT_OF_RESOURCES;
+--- a/OvmfPkg/AcpiPlatformDxe/AcpiPlatform.c
++++ b/OvmfPkg/AcpiPlatformDxe/AcpiPlatform.c
+@@ -11,6 +11,7 @@
+ #include <ConfidentialComputingGuestAttr.h>
+ 
+ #include <Library/AcpiPlatformLib.h>
++#include <Library/ChutesPlatformTableGuardLib.h>
+ 
+ #include "AcpiPlatform.h"
+ 
+@@ -36,6 +37,12 @@ InstallAcpiTables (
+ 
+   HostBridgeDevId = PcdGet16 (PcdOvmfHostBridgePciDevId);
+   if (HostBridgeDevId == CLOUDHV_DEVICE_ID) {
++    //
++    // Chutes FW-4 item 3: in an SEV-SNP guest the checked fw_cfg path is the
++    // only way tables reach the guest; a host-emulated Cloud-Hypervisor host
++    // bridge refuses.
++    //
++    ChutesPlatformTableGuardRefuseInstaller ("Cloud-Hypervisor table installer", EFI_UNSUPPORTED);
+     if (CC_GUEST_IS_TDX (PcdGet64 (PcdConfidentialComputingGuestAttr))) {
+       Status = InstallCloudHvTablesTdx (AcpiTable);
+     } else {
+@@ -43,6 +50,14 @@ InstallAcpiTables (
+     }
+   } else {
+     Status = InstallQemuFwCfgTables (AcpiTable);
++    //
++    // Chutes FW-4 item 3: in an SEV-SNP guest an error of the checked installer
++    // (a missing or malformed etc/table-loader, an allocation failure, a first-pass
++    // error) refuses instead of being logged by the event callback.
++    //
++    if (EFI_ERROR (Status)) {
++      ChutesPlatformTableGuardRefuseInstaller ("QEMU fw_cfg table installer", Status);
++    }
+   }
+ 
+   return Status;
+--- a/OvmfPkg/AmdSev/AmdSevX64.dsc
++++ b/OvmfPkg/AmdSev/AmdSevX64.dsc
+@@ -738,7 +738,15 @@
+   # ACPI Support
+   #
+   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+-  OvmfPkg/AcpiPlatformDxe/AcpiPlatformDxe.inf
++  OvmfPkg/AcpiPlatformDxe/AcpiPlatformDxe.inf {
++    <LibraryClasses>
++      #
++      # Chutes FW-4: the TpmMeasureAndLogData calls of DxeAcpiPlatformLib (the
++      # etc/table-loader script, then each QEMU_LOADER_ALLOCATE blob as fetched) fold
++      # the platform-table transcript the guard checks before any table is installed.
++      #
++      TpmMeasurementLib|OvmfPkg/Library/ChutesPlatformTableGuardLib/ChutesPlatformTableGuardLib.inf
++  }
+   MdeModulePkg/Universal/Acpi/S3SaveStateDxe/S3SaveStateDxe.inf
+   MdeModulePkg/Universal/Acpi/BootScriptExecutorDxe/BootScriptExecutorDxe.inf
+   MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf

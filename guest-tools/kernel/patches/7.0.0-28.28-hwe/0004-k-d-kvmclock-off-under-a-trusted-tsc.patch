@@ -1,0 +1,30 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-D: no kvm-clock on TDX, or on SEV-SNP with Secure TSC.
+
+kvmclock_init() clears kvmclock (the no-kvmclock semantics) and returns before any MSR, page,
+calibrate_tsc/calibrate_cpu or sched_clock setup when guest memory is encrypted and the TSC is
+trustworthy -- a TDX guest (TSC_RELIABLE forced by tdx_early_init) or an SEV-SNP guest with Secure
+TSC. Clearing kvmclock also makes kvm_setup_vsyscall_timeinfo() skip kvmclock_init_mem()'s
+decrypted hvclock pages. Without Secure TSC on SEV-SNP kvm-clock stays.
+
+--- a/arch/x86/kernel/kvmclock.c
++++ b/arch/x86/kernel/kvmclock.c
+@@ -293,6 +293,18 @@ void __init kvmclock_init(void)
+ 	if (!kvm_para_available() || !kvmclock)
+ 		return;
+ 
++	/*
++	 * K-D: a confidential guest whose TSC is trustworthy (TDX, or SEV-SNP
++	 * with Secure TSC) takes no host-written clock: no kvm-clock MSR, page,
++	 * TSC calibration or sched_clock, and no decrypted vsyscall hvclock pages.
++	 */
++	if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT) &&
++	    (cpu_feature_enabled(X86_FEATURE_TDX_GUEST) ||
++	     cc_platform_has(CC_ATTR_GUEST_SNP_SECURE_TSC))) {
++		kvmclock = 0;
++		return;
++	}
++
+ 	if (kvm_para_has_feature(KVM_FEATURE_CLOCKSOURCE2)) {
+ 		msr_kvm_system_time = MSR_KVM_SYSTEM_TIME_NEW;
+ 		msr_kvm_wall_clock = MSR_KVM_WALL_CLOCK_NEW;

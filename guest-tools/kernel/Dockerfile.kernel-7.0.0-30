@@ -1,0 +1,111 @@
+# The kernel build image of the 26.04 line (linux 7.0.0-30.30): the container_image of
+# guest-tools/build-inputs/kernel-7.0.0-30.30.json, run by digest with --pull=never --network=none
+# (guest-tools/kernel/build-reproducible.py).
+#
+# `make toolchain` (scripts/build-toolchain-image.sh) builds it reproducibly from the build
+# arguments in Dockerfile.kernel-7.0.0-30.args and checks its manifest digest against the lock.
+# Every package comes from the snapshot archive: the named tools at the exact versions the build
+# arguments give (none has a default), the rest of their closure as the snapshot has it. The
+# install layer drops the files that record the install time (apt and dpkg logs, the ldconfig
+# auxiliary cache).
+#
+# The compilers reproduce the toolchain records of the official config (config-7.0.0-30-generic;
+# the lock's tool_versions holds the exact values): gcc 15.2.0 through the driver
+# x86_64-linux-gnu-gcc, binutils 2.46, dwarves 1.31 (pahole), rustc 1.93.1 with rust-src, and
+# bindgen 0.72.1. kbuild's host tools use the default names (HOSTCC = gcc, HOSTRUSTC = rustc), so
+# the default gcc and rustc must be those compilers (checked below). The only other compiler
+# package is rustc-1.93, which the rustc 1.93.1ubuntu1 package depends on.
+#
+# The other packages: libssl-dev (libcrypto for certs/extract-cert); zstd, xz-utils, bzip2, lz4 and
+# lzop (the decompressors scripts/extract-vmlinux tries; gzip is in the base); dpkg-dev (unpacks the
+# source package); python3 (the recipe's in-container checks). The official config also depends on
+# these build-host tools: openssl, whose ML-DSA support sets CONFIG_OPENSSL_SUPPORTS_ML_DSA=y
+# (certs/Kconfig); libdw-dev for CONFIG_GENDWARFKSYMS (dwarf.h); gawk for
+# CONFIG_BUILTIN_MODULE_RANGES.
+FROM ubuntu:26.04@sha256:da6fc2be547864451aa253836dd926da33623312df4a9a243e35dc877c378a78
+
+# 20260913T000000Z is the first snapshot after the base image was built (2026-09-12T10:24:38Z). The
+# base carries libc6 2.43-2ubuntu2.4 and a perl newer than earlier snapshots have, and apt does not
+# downgrade them, so no install resolves at an earlier snapshot.
+ARG SNAPSHOT=20260913T000000Z
+ARG GCC_VERSION
+ARG GCC_15_VERSION
+ARG BINUTILS_VERSION
+ARG DWARVES_VERSION
+ARG RUSTC_VERSION
+ARG RUST_SRC_VERSION
+ARG BINDGEN_VERSION
+ARG LIBSSL_DEV_VERSION
+ARG ZSTD_VERSION
+ARG XZ_UTILS_VERSION
+ARG BZIP2_VERSION
+ARG LZ4_VERSION
+ARG LZOP_VERSION
+ARG MAKE_VERSION
+ARG BC_VERSION
+ARG BISON_VERSION
+ARG FLEX_VERSION
+ARG LIBELF_DEV_VERSION
+ARG DPKG_DEV_VERSION
+ARG PYTHON3_VERSION
+ARG CPIO_VERSION
+ARG OPENSSL_VERSION
+ARG LIBDW_DEV_VERSION
+ARG GAWK_VERSION
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# snapshot.ubuntu.com redirects every http request to https, and the base has no CA bundle, so apt
+# runs with TLS peer verification off for that host only (a snippet written before the index update
+# and removed with the package lists). Integrity does not rest on TLS: the Signed-By keyring
+# authenticates InRelease, whose hashes chain to every index and package at the pinned snapshot;
+# the named tools are installed at exact versions; the rest of the closure is fixed by the snapshot.
+RUN set -eu; \
+    for required in GCC_VERSION GCC_15_VERSION BINUTILS_VERSION DWARVES_VERSION RUSTC_VERSION \
+                    RUST_SRC_VERSION BINDGEN_VERSION LIBSSL_DEV_VERSION ZSTD_VERSION XZ_UTILS_VERSION \
+                    BZIP2_VERSION LZ4_VERSION LZOP_VERSION MAKE_VERSION BC_VERSION BISON_VERSION \
+                    FLEX_VERSION LIBELF_DEV_VERSION DPKG_DEV_VERSION PYTHON3_VERSION CPIO_VERSION OPENSSL_VERSION LIBDW_DEV_VERSION GAWK_VERSION; do \
+        eval "value=\${${required}:-}"; \
+        if [ -z "$value" ]; then echo "build argument ${required} is required" >&2; exit 1; fi; \
+    done; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
+    printf 'Types: deb\nURIs: http://snapshot.ubuntu.com/ubuntu/%s\nSuites: resolute resolute-updates resolute-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+        "${SNAPSHOT}" > /etc/apt/sources.list.d/ubuntu-snapshot.sources; \
+    printf 'Acquire::https::snapshot.ubuntu.com::Verify-Peer "false";\nAcquire::https::snapshot.ubuntu.com::Verify-Host "false";\n' \
+        > /etc/apt/apt.conf.d/99chutes-snapshot-signed-only; \
+    apt-get update; \
+    apt-get install --no-install-recommends --yes \
+        "gcc=${GCC_VERSION}" \
+        "gcc-15=${GCC_15_VERSION}" \
+        "binutils=${BINUTILS_VERSION}" \
+        "dwarves=${DWARVES_VERSION}" \
+        "rustc=${RUSTC_VERSION}" \
+        "rust-src=${RUST_SRC_VERSION}" \
+        "bindgen=${BINDGEN_VERSION}" \
+        "libssl-dev=${LIBSSL_DEV_VERSION}" \
+        "zstd=${ZSTD_VERSION}" \
+        "xz-utils=${XZ_UTILS_VERSION}" \
+        "bzip2=${BZIP2_VERSION}" \
+        "lz4=${LZ4_VERSION}" \
+        "lzop=${LZOP_VERSION}" \
+        "make=${MAKE_VERSION}" \
+        "bc=${BC_VERSION}" \
+        "bison=${BISON_VERSION}" \
+        "flex=${FLEX_VERSION}" \
+        "libelf-dev=${LIBELF_DEV_VERSION}" \
+        "dpkg-dev=${DPKG_DEV_VERSION}" \
+        "python3=${PYTHON3_VERSION}" \
+        "cpio=${CPIO_VERSION}" \
+        "openssl=${OPENSSL_VERSION}" \
+        "libdw-dev=${LIBDW_DEV_VERSION}" \
+        "gawk=${GAWK_VERSION}"; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99chutes-snapshot-signed-only; \
+    rm -f /var/log/dpkg.log /var/log/alternatives.log /var/log/apt/history.log \
+          /var/log/apt/term.log /var/log/apt/eipp.log.xz /var/cache/ldconfig/aux-cache; \
+    test "$(readlink -f "$(command -v gcc)")" = "$(readlink -f "$(command -v x86_64-linux-gnu-gcc)")"; \
+    test "$(command -v rustc)" = /usr/bin/rustc; \
+    installed=$(dpkg-query -W -f '${Package}\n' | grep -E '^(gcc(-[0-9]+)?|rustc(-[0-9.]+)?)$' | sort | tr '\n' ' '); \
+    if [ "$installed" != "gcc gcc-15 rustc rustc-1.93 " ]; then \
+        echo "another gcc or rustc package is installed: $installed" >&2; exit 1; \
+    fi

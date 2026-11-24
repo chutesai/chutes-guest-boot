@@ -1,0 +1,27 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-B: SEV-SNP, a user-mode VMMCALL never reaches the host.
+
+vc_handle_vmmcall() answers a user-mode VMMCALL with RAX = -KVM_EPERM -- the answer an honest KVM
+gives a CPL-3 hypercall (arch/x86/kvm/x86.c) -- and ES_OK, before any GHCB call and before the
+sev_es_hcall_prepare() hook; today's user-visible behaviour is kept (no SIGBUS). KVM_EPERM is
+EPERM (include/uapi/linux/kvm_para.h), which this file does not include.
+
+--- a/arch/x86/coco/sev/vc-handle.c
++++ b/arch/x86/coco/sev/vc-handle.c
+@@ -765,6 +765,16 @@ static enum es_result vc_handle_vmmcall(struct ghcb *ghcb,
+ {
+ 	enum es_result ret;
+ 
++	/*
++	 * K-B: a user-mode VMMCALL never reaches the host: answer what an
++	 * honest KVM answers a CPL-3 hypercall, -KVM_EPERM (KVM_EPERM is EPERM),
++	 * with no GHCB call.
++	 */
++	if (user_mode(ctxt->regs)) {
++		ctxt->regs->ax = -EPERM;
++		return ES_OK;
++	}
++
+ 	ghcb_set_rax(ghcb, ctxt->regs->ax);
+ 	ghcb_set_cpl(ghcb, user_mode(ctxt->regs) ? 3 : 0);
+ 

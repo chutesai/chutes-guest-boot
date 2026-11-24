@@ -1,0 +1,74 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-J: no HPET the tables do not describe, no host-chosen RCBA, in a confidential guest.
+
+Under CC_ATTR_GUEST_MEM_ENCRYPT: (a) hpet_late_init() refuses, inside its !hpet_address branch
+after the unchanged !force_hpet_address test, an HPET a chipset force-quirk took from
+configuration space (one pr_info naming the address, -ENODEV): no HPET clocksource, clockevent or
+/dev/hpet timer the measured or checked tables do not describe; (b) ich_force_enable_hpet() and
+(c) asus_hides_smbus_lpc_ich6_suspend() return after their unchanged first test, before reading
+the RCBA (configuration offset 0xF0), so no host-chosen RCBA is mapped and written. One
+#include <linux/cc_platform.h> per file; unreachable on an honest host.
+
+--- a/arch/x86/kernel/hpet.c
++++ b/arch/x86/kernel/hpet.c
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#include <linux/cc_platform.h>
+ #include <linux/clockchips.h>
+ #include <linux/interrupt.h>
+ #include <linux/export.h>
+@@ -1126,6 +1127,13 @@ static __init int hpet_late_init(void)
+ 		if (!force_hpet_address)
+ 			return -ENODEV;
+ 
++		/* K-J (a): no HPET the tables do not describe. */
++		if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT)) {
++			pr_info("Refusing a forced HPET at 0x%lx in a confidential guest\n",
++				force_hpet_address);
++			return -ENODEV;
++		}
++
+ 		hpet_address = force_hpet_address;
+ 		hpet_enable();
+ 	}
+--- a/arch/x86/kernel/quirks.c
++++ b/arch/x86/kernel/quirks.c
+@@ -2,6 +2,7 @@
+ /*
+  * This file contains work-arounds for x86 and x86_64 platform bugs.
+  */
++#include <linux/cc_platform.h>
+ #include <linux/dmi.h>
+ #include <linux/pci.h>
+ #include <linux/irq.h>
+@@ -104,6 +105,10 @@ static void ich_force_enable_hpet(struct pci_dev *dev)
+ 	if (hpet_address || force_hpet_address)
+ 		return;
+ 
++	/* K-J (b): no host-chosen RCBA is mapped and written. */
++	if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT))
++		return;
++
+ 	pci_read_config_dword(dev, 0xF0, &rcba);
+ 	rcba &= 0xFFFFC000;
+ 	if (rcba == 0) {
+--- a/drivers/pci/quirks.c
++++ b/drivers/pci/quirks.c
+@@ -15,6 +15,7 @@
+ #include <linux/aer.h>
+ #include <linux/align.h>
+ #include <linux/bitfield.h>
++#include <linux/cc_platform.h>
+ #include <linux/types.h>
+ #include <linux/kernel.h>
+ #include <linux/export.h>
+@@ -1712,6 +1713,9 @@ static void asus_hides_smbus_lpc_ich6_suspend(struct pci_dev *dev)
+ 
+ 	if (likely(!asus_hides_smbus))
+ 		return;
++	/* K-J (c): no host-chosen RCBA is mapped. */
++	if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT))
++		return;
+ 	WARN_ON(asus_rcba_base);
+ 
+ 	pci_read_config_dword(dev, 0xF0, &rcba);

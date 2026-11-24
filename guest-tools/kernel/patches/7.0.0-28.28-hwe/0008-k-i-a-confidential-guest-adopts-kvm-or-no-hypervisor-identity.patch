@@ -1,0 +1,41 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-I: a confidential guest adopts KVM's identity or none.
+
+Under CC_ATTR_GUEST_MEM_ENCRYPT, detect_hypervisor_vendor() skips every hypervisors[] entry other
+than &x86_hyper_kvm before its detect() runs -- after the unchanged nopv filter -- so no other
+hypervisor's CPUID probe, nor VMware's SMBIOS-serial-plus-backdoor probe, executes; without
+CONFIG_KVM_GUEST a confidential guest adopts no identity. One #include <linux/cc_platform.h>.
+The bounded search of both trees (README) gates no other caller: every cpuid_base_hypervisor()
+and *_cpuid_base() caller outside this function is a hypervisors[] detect(), runs only after
+that hypervisor's identity was adopted, or selects no clock, shared page or MSR-backed interface.
+
+--- a/arch/x86/kernel/cpu/hypervisor.c
++++ b/arch/x86/kernel/cpu/hypervisor.c
+@@ -23,6 +23,7 @@
+ 
+ #include <linux/init.h>
+ #include <linux/export.h>
++#include <linux/cc_platform.h>
+ #include <asm/processor.h>
+ #include <asm/hypervisor.h>
+ 
+@@ -71,6 +72,19 @@ detect_hypervisor_vendor(void)
+ 		if (unlikely(nopv) && !(*p)->ignore_nopv)
+ 			continue;
+ 
++		/*
++		 * K-I: a confidential guest adopts KVM's identity or none: no
++		 * other hypervisor's detect() (its CPUID or backdoor probe) runs.
++		 */
++		if (cc_platform_has(CC_ATTR_GUEST_MEM_ENCRYPT)) {
++#ifdef CONFIG_KVM_GUEST
++			if (*p != &x86_hyper_kvm)
++				continue;
++#else
++			continue;
++#endif
++		}
++
+ 		pri = (*p)->detect();
+ 		if (pri > max_pri) {
+ 			max_pri = pri;

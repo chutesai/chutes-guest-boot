@@ -1,0 +1,47 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Subject: [PATCH 2/4] OvmfPkg: no fallback boot after the SEV-SNP direct boot (FW-2)
+
+The checking AmdSev firmware of Chutes: in an SEV-SNP guest
+PlatformBootManagerAfterConsole () dead-loops when TryRunningQemuKernel ()
+returns, so no firmware-volume boot option, GRUB, UiApp or boot menu is ever
+reached. PcdBootRestrictToFirmware stays TRUE in
+AmdSevX64.dsc (the recipe refuses a patched copy that does not set it); both
+variants also build with an empty grub.efi.
+
+--- a/OvmfPkg/Library/PlatformBootManagerLib/BdsPlatform.c
++++ b/OvmfPkg/Library/PlatformBootManagerLib/BdsPlatform.c
+@@ -17,6 +17,7 @@
+ 
+ #include <Library/QemuFwCfgSimpleParserLib.h>
+ #include <Library/PlatformBootManagerCommonLib.h>
++#include <Library/MemEncryptSevLib.h>
+ 
+ //
+ // Global data
+@@ -1666,6 +1667,16 @@ PlatformBootManagerAfterConsole (
+   TryRunningQemuKernel ();
+ 
+   //
++  // Chutes FW-2: in an SEV-SNP guest the measured direct kernel boot is the
++  // only boot path. A direct boot that returns (or never started) never falls
++  // through to firmware-volume boot options, GRUB, UiApp or a boot menu.
++  //
++  if (MemEncryptSevSnpIsEnabled ()) {
++    DEBUG ((DEBUG_ERROR, "%a: direct kernel boot returned in an SEV-SNP guest\n", __func__));
++    CpuDeadLoop ();
++  }
++
++  //
+   // Perform some platform specific connect sequence
+   //
+   if (FeaturePcdGet (PcdBootRestrictToFirmware)) {
+--- a/OvmfPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
++++ b/OvmfPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
+@@ -58,6 +58,7 @@
+   XenPlatformLib
+   QemuFwCfgSimpleParserLib
+   PlatformBootManagerCommonLib
++  MemEncryptSevLib
+ 
+ [Pcd]
+   gUefiOvmfPkgTokenSpaceGuid.PcdEmuVariableEvent

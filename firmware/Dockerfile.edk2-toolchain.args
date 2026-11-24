@@ -1,0 +1,11 @@
+# Build arguments of Dockerfile.edk2-toolchain: scripts/build-toolchain-image.sh passes each line as --build-arg.
+# SOURCE_DATE_EPOCH is the snapshot time (20260913T000000Z); BuildKit clamps every newer timestamp to it.
+SOURCE_DATE_EPOCH=1789257600
+GCC_VERSION=4:15.2.0-5ubuntu1
+GXX_VERSION=4:15.2.0-5ubuntu1
+MAKE_VERSION=4.4.1-3
+NASM_VERSION=3.01-1
+ACPICA_TOOLS_VERSION=20251212-1
+UUID_DEV_VERSION=2.41.3-3ubuntu2.2
+PYTHON3_VERSION=3.14.3-0ubuntu2
+PYTHON_IS_PYTHON3_VERSION=3.13.3-1+build1

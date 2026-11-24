@@ -1,0 +1,5 @@
+# The edk2 patches carry edk2's CRLF line endings byte for byte (the
+# amd-sev-checked applier matches exact bytes, firmware/build-reproducible.py), and a unified
+# diff writes a blank context line as a single space: git never converts these files and
+# reports no whitespace error in them.
+*.patch -text -whitespace

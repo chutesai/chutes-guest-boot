@@ -1,0 +1,5 @@
+# The kernel patches are unified diffs the recipe's exact-context applier
+# matches byte for byte (guest-tools/kernel/build-reproducible.py); a unified diff writes a blank
+# context line as a single space and kernel context lines start with " <tab>": git never converts
+# these files and reports no whitespace error in them.
+*.patch -text -whitespace

@@ -1,0 +1,24 @@
+SPDX-License-Identifier: GPL-2.0-only
+K-E: SEV-SNP, an intercepted user-mode RDTSC/RDTSCP never returns a host value.
+
+vc_handle_rdtsc() returns ES_UNSUPPORTED (SIGBUS) for a user-mode #VC; an honest KVM intercepts
+neither instruction for these guests, and with Secure TSC the existing ES_VMM_ERROR already
+refuses. The decompressor's copy of vc-shared.c compiles the test too (asm/ptrace.h), where it
+never meets user mode. The host-set TSC offset and rate remain without Secure TSC.
+
+--- a/arch/x86/coco/sev/vc-shared.c
++++ b/arch/x86/coco/sev/vc-shared.c
+@@ -608,6 +608,13 @@ static enum es_result vc_handle_rdtsc(struct ghcb *ghcb,
+ 	if (sev_status & MSR_AMD64_SNP_SECURE_TSC)
+ 		return ES_VMM_ERROR;
+ 
++	/*
++	 * K-E: an intercepted user-mode RDTSC/RDTSCP never returns a value
++	 * the host chose (SIGBUS); an honest host intercepts neither.
++	 */
++	if (user_mode(ctxt->regs))
++		return ES_UNSUPPORTED;
++
+ 	ret = sev_es_ghcb_hv_call(ghcb, ctxt, exit_code, 0, 0);
+ 	if (ret != ES_OK)
+ 		return ret;

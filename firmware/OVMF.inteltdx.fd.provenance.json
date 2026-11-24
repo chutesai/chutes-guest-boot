@@ -1,0 +1,1 @@
+{"build_container_digest":"not-declared","edk2_commit":"b03a21a63e3bd001f52c527e5a57feddb53a690b","edk2_tag":"edk2-stable202605","filename":"OVMF.inteltdx.fd","reproduced":false,"schema":"chutes.firmware-input.v1","sha256":"01731a86fa3665caccaa4a1906cdd9276b0a53fc5921dbcc70970219ac942169","toolchain_lock":"not-declared","version":1}

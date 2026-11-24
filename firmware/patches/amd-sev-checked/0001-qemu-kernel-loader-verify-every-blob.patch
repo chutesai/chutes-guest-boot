@@ -1,0 +1,78 @@
+SPDX-License-Identifier: BSD-2-Clause-Patent
+Subject: [PATCH 1/4] OvmfPkg: verify every QEMU kernel-loader blob (FW-1)
+
+The checking AmdSev firmware of Chutes, applied by
+firmware/build-reproducible.py --recipe amd-sev-checked to the in-container
+copy of edk2-stable202605 (b03a21a6):
+
+(a) QemuKernelVerifyBlob () sends every blob name through VerifyBlob (), so an
+    unknown etc/boot/<name> -- e.g. "shim" -- dead-loops under the
+    launch-measured hashes table instead of entering the loader file system
+    unverified;
+(b) QemuKernelRegisterIgvmBlobs () refuses every IGVM data HOB while the hashes
+    table exists (VerifyBlob () dead-loops on the unknown name "igvm");
+(c) VerifyBlob ()'s "GUID not in table, execution can still continue" success
+    becomes a refusal (QEMU writes all three entries under kernel-hashes=on).
+
+Other platforms link BlobVerifierLibNull, so (a) and (b) are neutral there.
+
+--- a/OvmfPkg/QemuKernelLoaderFsDxe/QemuKernelLoaderFsDxe.c
++++ b/OvmfPkg/QemuKernelLoaderFsDxe/QemuKernelLoaderFsDxe.c
+@@ -1082,13 +1082,12 @@ QemuKernelVerifyBlob (
+   KERNEL_BLOB  *Blob;
+   EFI_STATUS   Status;
+ 
+-  if ((StrCmp (FileName, L"kernel") != 0) &&
+-      (StrCmp (FileName, L"initrd") != 0) &&
+-      (StrCmp (FileName, L"cmdline") != 0))
+-  {
+-    return EFI_SUCCESS;
+-  }
+-
++  //
++  // Chutes FW-1 (a): every blob -- not only the kernel, the initrd and the
++  // command line -- goes through the verifier, so an unknown etc/boot/<name>
++  // (e.g. "shim") stops the boot under the launch-measured hashes table
++  // instead of entering the loader file system unverified.
++  //
+   Blob   = FindKernelBlob (FileName);
+   Status = VerifyBlob (
+              FileName,
+@@ -1164,6 +1163,13 @@ QemuKernelRegisterIgvmBlobs (
+ 
+   Hob = GetFirstGuidHob (&gEfiIgvmDataHobGuid);
+   while (Hob) {
++    //
++    // Chutes FW-1 (b): an IGVM data blob skips every fw_cfg fetch and
++    // verification below; while the launch-measured hashes table exists the
++    // verifier refuses it (an unknown blob name dead-loops in VerifyBlob).
++    //
++    VerifyBlob (L"igvm", NULL, 0, EFI_SUCCESS);
++
+     IgvmData = (VOID *)(Hob + 1);
+ 
+     switch (IgvmData->DataType) {
+--- a/OvmfPkg/AmdSev/BlobVerifierLibSevHashes/BlobVerifierSevHashes.c
++++ b/OvmfPkg/AmdSev/BlobVerifierLibSevHashes/BlobVerifierSevHashes.c
+@@ -198,8 +198,9 @@ VerifyBlob (
+   }
+ 
+   //
+-  // If the GUID is not in the hash table, execution can still continue.
+-  // This blob will not be measured, but at least one blob must be.
++  // Chutes FW-1 (c): a blob whose GUID is absent from the launch-measured
++  // hashes table is never accepted unverified (QEMU writes all three entries
++  // under kernel-hashes=on, so an honest launch never meets this).
+   //
+   DEBUG ((
+     DEBUG_ERROR,
+@@ -207,7 +208,8 @@ VerifyBlob (
+     __func__,
+     Guid
+     ));
+-  return EFI_SUCCESS;
++  CpuDeadLoop ();
++  return EFI_ACCESS_DENIED;
+ }
+ 
+ /**
